@@ -2,6 +2,8 @@ package nattraversal
 
 import (
 	"context"
+	"errors"
+	"fmt"
 
 	"github.com/go-i2p/logger"
 )
@@ -96,3 +98,22 @@ func createUDPMappingContext(ctx context.Context, port int) (PortMapper, int, er
 // - gateway_bsd.go: readDefaultGateway() using netstat (macOS, FreeBSD, OpenBSD, etc.)
 // - gateway_windows.go: readDefaultGateway() using route print
 // - gateway_other.go: stub for other platforms (uses fallback)
+
+// fallbackAllowed reports whether the plain (no-NAT) fallback bind may proceed
+// after a NAT traversal attempt has already failed.
+//
+// The context passed to the Listen*WithFallbackContext functions bounds NAT
+// discovery and mapping only. A missed deadline therefore says nothing about
+// the fallback, which is an instantaneous local bind that needs no NAT budget:
+// refusing it turns a slow or unreachable gateway into a hard failure and makes
+// the fallback unreachable on exactly the hosts that need it most.
+//
+// An explicit cancellation is different and is honoured — the caller asked us to
+// stop. The error text is kept stable ("context cancelled after NAT attempt")
+// because callers classify transport failures by substring.
+func fallbackAllowed(ctx context.Context) error {
+	if errors.Is(ctx.Err(), context.Canceled) {
+		return fmt.Errorf("context cancelled after NAT attempt: %w", ctx.Err())
+	}
+	return nil
+}

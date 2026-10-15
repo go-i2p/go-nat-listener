@@ -98,11 +98,21 @@ func ListenWithFallback(port int) (*NATListener, error) {
 	return ListenWithFallbackContext(context.Background(), port)
 }
 
+// listenWithNAT is the NAT-traversal attempt behind ListenWithFallbackContext.
+// It is a variable so tests can force a NAT failure deterministically instead of
+// depending on whether the host happens to have UPnP/NAT-PMP available.
+var listenWithNAT = ListenContext
+
 // ListenWithFallbackContext creates a TCP listener with NAT traversal on the specified port.
 // If NAT traversal fails (UPnP and NAT-PMP both unavailable), it falls back to a
 // standard net.Listener without NAT hole-punching.
 // The context can be used to cancel the discovery and mapping operations.
 // Once the listener is created, the context is no longer used - use Close() to stop the listener.
+//
+// The context bounds discovery and mapping only. If it expires while discovery
+// is running, the plain fallback bind still proceeds: a local bind needs no NAT
+// budget, and refusing it would make the fallback unreachable on exactly the
+// hosts that need it. An explicit cancellation is honoured and returns an error.
 //
 // When fallback is used:
 //   - ExternalPort() returns the same as the internal port
@@ -118,16 +128,18 @@ func ListenWithFallbackContext(ctx context.Context, port int) (*NATListener, err
 	}
 
 	// Try NAT traversal first
-	natListener, err := ListenContext(ctx, port)
+	natListener, err := listenWithNAT(ctx, port)
 	if err == nil {
 		return natListener, nil
 	}
 
 	log.WithError(err).WithField("port", port).Warn("NAT traversal failed, falling back to standard TCP listener")
 
-	// Check context before fallback
-	if err := ctx.Err(); err != nil {
-		return nil, fmt.Errorf("context cancelled after NAT attempt: %w", err)
+	// An expired discovery deadline must not suppress the fallback: the
+	// fallback is a plain local bind that needs no NAT budget. Only an
+	// explicit cancellation stops it.
+	if err := fallbackAllowed(ctx); err != nil {
+		return nil, err
 	}
 
 	// NAT traversal failed, fall back to standard listener

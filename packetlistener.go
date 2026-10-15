@@ -98,11 +98,19 @@ func ListenPacketWithFallback(port int) (*NATPacketListener, error) {
 	return ListenPacketWithFallbackContext(context.Background(), port)
 }
 
+// listenPacketWithNAT is the NAT-traversal attempt behind
+// ListenPacketWithFallbackContext. See listenWithNAT for the rationale.
+var listenPacketWithNAT = ListenPacketContext
+
 // ListenPacketWithFallbackContext creates a UDP packet listener with NAT traversal on the specified port.
 // If NAT traversal fails (UPnP and NAT-PMP both unavailable), it falls back to a
 // standard net.PacketConn without NAT hole-punching.
 // The context can be used to cancel the discovery and mapping operations.
 // Once the listener is created, the context is no longer used - use Close() to stop the listener.
+//
+// The context bounds discovery and mapping only. If it expires while discovery
+// is running, the plain fallback bind still proceeds: a local bind needs no NAT
+// budget. An explicit cancellation is honoured and returns an error.
 //
 // When fallback is used:
 //   - ExternalPort() returns the same as the internal port
@@ -118,16 +126,18 @@ func ListenPacketWithFallbackContext(ctx context.Context, port int) (*NATPacketL
 	}
 
 	// Try NAT traversal first
-	natPacketListener, err := ListenPacketContext(ctx, port)
+	natPacketListener, err := listenPacketWithNAT(ctx, port)
 	if err == nil {
 		return natPacketListener, nil
 	}
 
 	log.WithError(err).WithField("port", port).Warn("NAT traversal failed, falling back to standard UDP packet listener")
 
-	// Check context before fallback
-	if err := ctx.Err(); err != nil {
-		return nil, fmt.Errorf("context cancelled after NAT attempt: %w", err)
+	// An expired discovery deadline must not suppress the fallback: the
+	// fallback is a plain local bind that needs no NAT budget. Only an
+	// explicit cancellation stops it.
+	if err := fallbackAllowed(ctx); err != nil {
+		return nil, err
 	}
 
 	// NAT traversal failed, fall back to standard packet listener

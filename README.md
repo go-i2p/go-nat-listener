@@ -162,13 +162,13 @@ Creates a UDP packet listener with NAT traversal on the specified port, with con
 Creates a TCP listener that attempts NAT traversal first, but falls back to a standard `net.Listener` if NAT traversal fails (e.g., when UPnP and NAT-PMP are both unavailable). This is useful when you want your application to work even in environments without NAT support. Use `IsFallback()` to check if fallback mode is active.
 
 #### `ListenWithFallbackContext(ctx context.Context, port int) (*NATListener, error)`
-Creates a TCP listener with fallback support and context for cancellation/timeouts.
+Creates a TCP listener with fallback support and context for cancellation/timeouts. The context bounds NAT discovery and mapping only: if the deadline expires during discovery, the plain fallback bind still proceeds, because a local bind needs no NAT budget. An explicit cancellation is honoured and returns an error.
 
 #### `ListenPacketWithFallback(port int) (*NATPacketListener, error)`
 Creates a UDP packet listener that attempts NAT traversal first, but falls back to a standard `net.PacketConn` if NAT traversal fails. Use `IsFallback()` to check if fallback mode is active.
 
 #### `ListenPacketWithFallbackContext(ctx context.Context, port int) (*NATPacketListener, error)`
-Creates a UDP packet listener with fallback support and context for cancellation/timeouts.
+Creates a UDP packet listener with fallback support and context for cancellation/timeouts. As with `ListenWithFallbackContext`, an expired discovery deadline does not suppress the fallback bind; an explicit cancellation does.
 
 ### Types
 
